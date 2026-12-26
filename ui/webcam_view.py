@@ -2,9 +2,10 @@ import sys
 from collections import deque, Counter
 
 import cv2
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QSizePolicy
+from PySide6.QtCore import QTimer
+
+from ui.widgets import FrameView
 
 
 # ---------- Platform-specific tuning ----------
@@ -144,11 +145,17 @@ class WebcamView(QWidget):
     on_predict: callable(rgb_face_crop) -> (label: str, confidence: float)
     Called periodically (throttled) per tracked face, synchronously, on the
     UI thread.
+    on_results: optional callable(list of (label, confidence, is_confident)
+    or None per visible face), called every frame so a dashboard can follow.
+
+    `controls` holds this view's own controls (the camera picker) for the
+    main window to place in its control row.
     """
 
-    def __init__(self, on_predict, parent=None):
+    def __init__(self, on_predict, on_results=None, parent=None):
         super().__init__(parent)
         self.on_predict = on_predict
+        self.on_results = on_results
         self.capture = None
         self.frame_count = 0
         self.tracked_faces = []  # list[TrackedFace]
@@ -162,23 +169,19 @@ class WebcamView(QWidget):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
 
-        controls = QHBoxLayout()
-        self.camera_label = QLabel("Camera:")
-        controls.addWidget(self.camera_label)
+        self.frame_view = FrameView("Starting camera...")
+        self.frame_view.setMinimumHeight(360)
+        layout.addWidget(self.frame_view, stretch=1)
 
+        self.controls = QWidget()
+        controls = QHBoxLayout(self.controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         self.device_combo = QComboBox()
+        self.device_combo.setToolTip("Which camera to watch")
+        self.device_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
-        controls.addWidget(self.device_combo, stretch=1)
-        self.controls_row = controls
-        layout.addLayout(controls)
-
-        self.preview_label = QLabel("No camera")
-        self.preview_label.setObjectName("webcamPreview")
-        self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setMinimumHeight(360)
-        layout.addWidget(self.preview_label, stretch=1)
+        controls.addWidget(self.device_combo)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._on_frame)
@@ -203,9 +206,7 @@ class WebcamView(QWidget):
         if not found_any:
             self.device_combo.addItem("No camera found", userData=None)
 
-        show_selector = self.device_combo.count() > 1
-        self.camera_label.setVisible(show_selector)
-        self.device_combo.setVisible(show_selector)
+        self.device_combo.setEnabled(self.device_combo.count() > 1)
 
     # ---------- Camera lifecycle ----------
 
@@ -213,13 +214,15 @@ class WebcamView(QWidget):
         self._stop_camera()
 
         if index is None:
-            self.preview_label.setText("No camera available")
+            self.frame_view.clear("No camera available")
+            self._report([])
             return
 
         self.capture = cv2.VideoCapture(index, CAMERA_BACKEND)
         if not self.capture.isOpened():
-            self.preview_label.setText(f"Could not open camera {index}")
+            self.frame_view.clear(f"Could not open camera {index}")
             self.capture = None
+            self._report([])
             return
 
         self.frame_count = 0
@@ -257,7 +260,14 @@ class WebcamView(QWidget):
                 self._run_classifier(frame_rgb, face)
 
         self._draw_overlay(frame_rgb)
-        self._show_frame(frame_rgb)
+        self.frame_view.set_image(frame_rgb, caption=f"LIVE  ·  {self.device_combo.currentText()}")
+        # Every tracked face, including ones briefly missed by the detector,
+        # so the dashboard doesn't flicker when Haar drops a frame.
+        self._report([f.smoothed for f in self.tracked_faces])
+
+    def _report(self, results):
+        if self.on_results is not None:
+            self.on_results(results)
 
     def _detect_faces(self, frame_bgr):
         """Returns a list of (x, y, w, h) boxes, one per detected face —
@@ -318,15 +328,6 @@ class WebcamView(QWidget):
             if face.missed_frames > 0:
                 continue
             draw_face_box(frame_rgb, face.bbox, face.smoothed)
-
-    def _show_frame(self, frame_rgb):
-        h, w, ch = frame_rgb.shape
-        qimage = QImage(frame_rgb.data, w, h, ch * w, QImage.Format_RGB888)
-        pixmap = QPixmap.fromImage(qimage).scaled(
-            self.preview_label.width(), self.preview_label.height(),
-            Qt.KeepAspectRatio, Qt.SmoothTransformation
-        )
-        self.preview_label.setPixmap(pixmap)
 
     # ---------- Cleanup ----------
 

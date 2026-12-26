@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QSizePolicy,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+
+from ui.widgets import FrameView
 
 from ui.webcam_view import (
     FACE_CASCADE,
@@ -112,13 +112,18 @@ class StaticImageView(QWidget):
     classified exactly once (no tracking/smoothing needed for a still).
 
     on_predict: callable(rgb_face_crop) -> (label: str, confidence: float)
+    on_results: optional callable(list of (label, confidence, is_confident)
+    or None per detected face), called once per loaded image.
+
+    `controls` holds this view's own controls (file name + choose button)
+    for the main window to place in its control row.
     """
 
-    def __init__(self, on_predict, parent=None):
+    def __init__(self, on_predict, on_results=None, parent=None):
         super().__init__(parent)
         self.on_predict = on_predict
+        self.on_results = on_results
         self.image_path = None
-        self.annotated_rgb = None  # kept so the view can rescale on resize
 
         self._build_ui()
 
@@ -127,25 +132,23 @@ class StaticImageView(QWidget):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
 
-        controls = QHBoxLayout()
+        self.frame_view = FrameView("Choose an image to classify the faces in it")
+        self.frame_view.setMinimumHeight(360)
+        layout.addWidget(self.frame_view, stretch=1)
+
+        self.controls = QWidget()
+        controls = QHBoxLayout(self.controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         self.file_label = QLabel("No image loaded")
-        controls.addWidget(self.file_label, stretch=1)
-
-        self.change_btn = QPushButton("Change Image")
+        self.file_label.setObjectName("fileLabel")
+        self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.change_btn = QPushButton("Choose image...")
+        self.change_btn.setObjectName("primary")
+        self.change_btn.setToolTip("Open a photo from disk (O)")
         self.change_btn.clicked.connect(self.prompt_for_image)
         controls.addWidget(self.change_btn)
-        layout.addLayout(controls)
-
-        self.preview_label = QLabel("No image loaded")
-        self.preview_label.setObjectName("webcamPreview")
-        self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setMinimumHeight(360)
-        # Ignore the pixmap's own size so the label follows the window
-        # (and can shrink) instead of growing to fit the scaled image.
-        self.preview_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        layout.addWidget(self.preview_label, stretch=1)
+        controls.addWidget(self.file_label, stretch=1)
 
     # ---------- Loading ----------
 
@@ -179,11 +182,14 @@ class StaticImageView(QWidget):
         for bbox, prediction in zip(faces, predictions):
             draw_face_box(annotated, bbox, prediction, scale=scale)
 
-        self.annotated_rgb = annotated
         count = len(faces)
         summary = f"{count} face{'s' if count != 1 else ''} detected"
-        self.file_label.setText(f"{os.path.basename(path)} — {summary}")
-        self._refresh_pixmap()
+        name = os.path.basename(path)
+        self.file_label.setText(f"{name} — {summary}")
+        self.file_label.setToolTip(path)
+        self.frame_view.set_image(annotated, caption=f"PHOTO  ·  {name}")
+        if self.on_results is not None:
+            self.on_results(predictions)
         return True
 
     def _classify(self, image_rgb, bbox):
@@ -195,23 +201,3 @@ class StaticImageView(QWidget):
             return None
         label, confidence = result
         return label, confidence, confidence >= CONFIDENCE_THRESHOLD
-
-    # ---------- Display ----------
-
-    def _refresh_pixmap(self):
-        if self.annotated_rgb is None:
-            return
-        rgb = np.ascontiguousarray(self.annotated_rgb)
-        h, w, ch = rgb.shape
-        qimage = QImage(rgb.data, w, h, ch * w, QImage.Format_RGB888)
-        pixmap = QPixmap.fromImage(qimage).scaled(
-            self.preview_label.width(),
-            self.preview_label.height(),
-            Qt.KeepAspectRatio,
-            Qt.SmoothTransformation,
-        )
-        self.preview_label.setPixmap(pixmap)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._refresh_pixmap()

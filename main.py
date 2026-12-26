@@ -1,8 +1,9 @@
 import sys
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ui.main_window import MainWindow
-from ui.theme import STYLESHEET
+from ui.theme import FONT_FAMILIES, STYLESHEET
 from model.loader import Predictor
 
 
@@ -11,6 +12,11 @@ PDF_PATH = "docs/model_explainer.pdf"
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("Face Classifier")
+    font = QFont()
+    font.setFamilies(FONT_FAMILIES)
+    font.setPointSize(11)
+    app.setFont(font)
     app.setStyleSheet(STYLESHEET)
 
     try:

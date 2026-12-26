@@ -32,8 +32,13 @@ class PDFOverlay(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # --- Top bar: close button ---
+        self.setMinimumWidth(360)
+
+        # --- Top bar: title + close button ---
         top_bar = QHBoxLayout()
+        title = QLabel("How the model works")
+        title.setObjectName("sectionTitle")
+        top_bar.addWidget(title)
         top_bar.addStretch()
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.on_close)
@@ -48,15 +53,16 @@ class PDFOverlay(QWidget):
 
         # --- Bottom bar: prev/next + page indicator ---
         nav_bar = QHBoxLayout()
-        self.prev_btn = QPushButton("< Prev")
+        self.prev_btn = QPushButton("‹  Prev")
         self.prev_btn.clicked.connect(self._prev_page)
         nav_bar.addWidget(self.prev_btn)
 
         self.page_indicator = QLabel()
+        self.page_indicator.setObjectName("metricHint")
         self.page_indicator.setAlignment(Qt.AlignCenter)
         nav_bar.addWidget(self.page_indicator, stretch=1)
 
-        self.next_btn = QPushButton("Next >")
+        self.next_btn = QPushButton("Next  ›")
         self.next_btn.clicked.connect(self._next_page)
         nav_bar.addWidget(self.next_btn)
 
